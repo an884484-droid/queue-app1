@@ -125,6 +125,7 @@ main{padding:2rem;max-width:900px;margin:0 auto}
 .single-call{margin-bottom:1.25rem;text-align:center}
 .single-call-btn{max-width:420px;padding:18px;font-size:18px;background:var(--text);color:#fff;letter-spacing:2px}
 .single-call-hint{font-size:11px;color:var(--text3);margin-top:8px}
+.repeat-call-btn{margin-top:10px;padding:12px;font-size:15px;background:var(--surface);color:var(--text);border:1px solid var(--border-strong);letter-spacing:1px}
 </style>
 </head>
 <body>
@@ -149,6 +150,7 @@ main{padding:2rem;max-width:900px;margin:0 auto}
   </div>
   <div class="single-call">
     <button class="call-next-btn single-call-btn" id="btn-next" onclick="callNextAny()" disabled>叫下一位</button>
+    <button class="call-next-btn single-call-btn repeat-call-btn" id="btn-repeat" onclick="repeatCall()">🔁 重複叫號</button>
     <div class="single-call-hint">依取號先後順序自動叫號（A / B / C 共用）</div>
   </div>
   <div class="staff-grid">
@@ -363,6 +365,12 @@ window.callNextAny=async function(){
   });
   if(!best){showToast('目前沒有等候中的號碼');return;}
   await window.callNext(best);
+};
+window.repeatCall=function(){
+  const last=callLog[0];
+  if(!last||!last.num){showToast('尚無可重複叫號的紀錄');return;}
+  showToast('重複叫號 — 請 '+last.num+' 號到櫃檯');
+  speakCall(last.num,last.name);
 };
 window.callNext=async function(cat){
   const snap=await get(ref(db,'queue/'+cat+'/queue'));
