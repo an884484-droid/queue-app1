@@ -342,15 +342,27 @@ onValue(ref(db,'leaveSummary'),snap=>{
   if(el) el.textContent=leaveTotal;
 });
 // ── 叫號紀錄 / 人潮時段統計：即時監聽今天的 Firebase history，讓所有裝置同步更新 ──
-onValue(ref(db,'history/'+todayDateGlobal),snap=>{
-  const data=snap.val()||{};
-  const entries=Object.values(data).sort((a,b)=>(b.time||'').localeCompare(a.time||''));
+let historyToday={};   // 今天在 Firebase history 的完整資料（含重置前的，供 Excel 使用）
+let displayResetAt=0;  // 最近一次「重置所有號碼」的時間，畫面上的叫號紀錄與人潮統計只顯示此時間之後的資料
+function refreshTodayView(){
+  const entries=Object.entries(historyToday)
+    .filter(([k,v])=>{const ts=parseInt(String(k).replace(/^h_/,''),10);return !(ts<=displayResetAt);})
+    .map(([k,v])=>v)
+    .sort((a,b)=>(b.time||'').localeCompare(a.time||''));
   callLog.length=0;
-  entries.forEach(e=>callLog.push(e));
+  entries.forEach(x=>callLog.push(x));
   if(viewingDate===todayDateGlobal){
     renderLogList(callLog);
     updatePeakStatsFromEntries(callLog);
   }
+}
+onValue(ref(db,'history/'+todayDateGlobal),snap=>{
+  historyToday=snap.val()||{};
+  refreshTodayView();
+});
+onValue(ref(db,'meta/displayResetAt'),snap=>{
+  displayResetAt=snap.val()||0;
+  refreshTodayView();
 });
 window.callNextAny=async function(){
   const snap=await get(ref(db,'queue'));
@@ -463,11 +475,12 @@ function updatePeakStatsFromEntries(entries){
   });
 }
 window.resetAll=async function(){
-  if(!confirm('確定要重置所有號碼嗎？\n叫號歷史紀錄會保留，等候隊列和服務號碼會歸零。'))return;
+  if(!confirm('確定要重置所有號碼嗎？\n等候隊列、服務號碼、叫號紀錄與人潮統計畫面會歸零（歷史資料仍保留供 Excel 匯出）。'))return;
   // 只清隊列、服務號碼、離開統計 — 不動 history（叫號紀錄由即時監聽維持不變）
   await set(ref(db,'queue'),null);
   await set(ref(db,'leaveSummary'),null);
   await set(ref(db,'leaveReasons'),null);
+  await set(ref(db,'meta/displayResetAt'),Date.now()); // 畫面上的叫號紀錄與人潮統計歸零（Firebase 歷史仍保留供 Excel 匯出）
   lastCalledTicket=null; lastCalledKey=null;
   showToast('已重置號碼，歷史紀錄保留中');
 };
