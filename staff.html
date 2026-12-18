@@ -126,6 +126,17 @@ main{padding:2rem;max-width:900px;margin:0 auto}
 .single-call-btn{max-width:420px;padding:18px;font-size:18px;background:var(--text);color:#fff;letter-spacing:2px}
 .single-call-hint{font-size:11px;color:var(--text3);margin-top:8px}
 .repeat-call-btn{margin-top:10px;padding:12px;font-size:15px;background:var(--surface);color:var(--text);border:1px solid var(--border-strong);letter-spacing:1px}
+.rs-overlay{position:fixed;inset:0;background:rgba(0,0,0,.45);display:none;align-items:center;justify-content:center;z-index:400;padding:1rem}
+.rs-overlay.open{display:flex}
+.rs-box{background:var(--surface);border-radius:var(--radius);padding:1.5rem;max-width:420px;width:100%}
+.rs-title{font-size:16px;font-weight:700;margin-bottom:6px}
+.rs-sub{font-size:12px;color:var(--text2);line-height:1.6;margin-bottom:14px}
+.rs-opt{display:block;width:100%;text-align:left;padding:12px 14px;margin-bottom:10px;border-radius:var(--radius-sm);border:1px solid var(--border-strong);background:var(--surface);cursor:pointer;font-family:'Noto Sans TC',sans-serif}
+.rs-opt b{display:block;font-size:14px;color:var(--text);margin-bottom:2px}
+.rs-opt span{font-size:11px;color:var(--text2);line-height:1.5}
+.rs-opt:hover{background:var(--surface2)}
+.rs-opt.danger b{color:#993C1D}
+.rs-cancel{width:100%;padding:9px;border:none;background:none;color:var(--text2);cursor:pointer;font-size:13px;font-family:'Noto Sans TC',sans-serif}
 </style>
 </head>
 <body>
@@ -207,7 +218,7 @@ main{padding:2rem;max-width:900px;margin:0 auto}
         <div class="peak-badge" id="peak-badge-1"></div>
       </div>
       <div class="peak-row" id="peak-row-2">
-        <div class="peak-label">晚段<br><span class="peak-time">15:00–18:00</span></div>
+        <div class="peak-label">晚段<br><span class="peak-time">15:00–17:00</span></div>
         <div class="peak-bar-wrap"><div class="peak-bar" id="peak-bar-2" style="width:0%"></div></div>
         <div class="peak-count" id="peak-count-2">0 人</div>
         <div class="peak-badge" id="peak-badge-2"></div>
@@ -232,7 +243,7 @@ main{padding:2rem;max-width:900px;margin:0 auto}
           <td id="tbl-tip-1">—</td>
         </tr>
         <tr>
-          <td>晚段</td><td>15:00–18:00</td>
+          <td>晚段</td><td>15:00–17:00</td>
           <td id="tbl-count-2">0</td>
           <td id="tbl-pct-2">—</td>
           <td id="tbl-tip-2">—</td>
@@ -282,6 +293,15 @@ main{padding:2rem;max-width:900px;margin:0 auto}
     <button class="reset-btn" onclick="resetAll()">重置所有號碼</button>
   </div>
 </main>
+<div class="rs-overlay" id="reset-overlay">
+  <div class="rs-box">
+    <div class="rs-title">重置所有號碼</div>
+    <div class="rs-sub">等候隊列與服務號碼會歸零，畫面上的叫號紀錄與人潮統計也會歸零。請選擇歷史紀錄的處理方式：</div>
+    <button class="rs-opt" onclick="doReset(true)"><b>重置，並保留歷史紀錄</b><span>叫號歷史與中途離開原因統計都會保留，之後匯出 Excel 仍包含這些資料。</span></button>
+    <button class="rs-opt danger" onclick="doReset(false)"><b>重置，並刪除歷史紀錄</b><span>永久刪除所有叫號歷史與中途離開原因統計，Excel 匯出、月份統計與人潮統計都會一併清空，無法復原。</span></button>
+    <button class="rs-cancel" onclick="closeResetDialog()">取消</button>
+  </div>
+</div>
 <div class="toast" id="toast"></div>
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/9.6.1/firebase-app.js";
@@ -328,18 +348,34 @@ onValue(ref(db,'queue'),snap=>{
   document.getElementById('total-waiting').textContent=tw;
   document.getElementById('total-served').textContent=ts;
 });
-// ── 離開原因統計監聽 ──
-onValue(ref(db,'leaveSummary'),snap=>{
-  const data=snap.val()||{};
-  const counts=[data[0]||0, data[1]||0, data[2]||0];
+// ── 離開原因統計監聽（依 leaveReasons 逐筆計算，只統計「今天」且在最近一次重置之後的資料） ──
+let leaveAll={};
+const leaveTs=(k)=>parseInt(String(k).replace(/^r_/,''),10);
+const dateOfTs=(ts)=>new Date(ts).toLocaleDateString('zh-TW').replace(/\//g,'-');
+const leaveIdxOf=(v)=>{
+  if(typeof v.idx==='number') return v.idx;
+  const names=['等待時間太長','臨時有事需要離開','改天再來'];
+  return names.indexOf(v.reason);
+};
+function refreshLeaveView(){
+  const counts=[0,0,0];
+  Object.entries(leaveAll).forEach(([k,v])=>{
+    const ts=leaveTs(k);
+    if(isNaN(ts)||dateOfTs(ts)!==todayDateGlobal||ts<=displayResetAt) return;
+    const i=leaveIdxOf(v);
+    if(i>=0&&i<3) counts[i]++;
+  });
   const total=counts.reduce((a,b)=>a+b,0)||1;
   counts.forEach((n,i)=>{
     document.getElementById('leave-n-'+i).textContent=n;
     document.getElementById('leave-bar-'+i).style.width=Math.round((n/total)*100)+'%';
   });
-  const leaveTotal=(data[0]||0)+(data[1]||0)+(data[2]||0);
   const el=document.getElementById('total-leave');
-  if(el) el.textContent=leaveTotal;
+  if(el) el.textContent=counts[0]+counts[1]+counts[2];
+}
+onValue(ref(db,'leaveReasons'),snap=>{
+  leaveAll=snap.val()||{};
+  refreshLeaveView();
 });
 // ── 叫號紀錄 / 人潮時段統計：即時監聽今天的 Firebase history，讓所有裝置同步更新 ──
 let historyToday={};   // 今天在 Firebase history 的完整資料（含重置前的，供 Excel 使用）
@@ -363,6 +399,7 @@ onValue(ref(db,'history/'+todayDateGlobal),snap=>{
 onValue(ref(db,'meta/displayResetAt'),snap=>{
   displayResetAt=snap.val()||0;
   refreshTodayView();
+  refreshLeaveView();
 });
 window.callNextAny=async function(){
   const snap=await get(ref(db,'queue'));
@@ -447,7 +484,7 @@ function updatePeakStatsFromEntries(entries){
     const h=parseInt(l.time.split(':')[0]);
     if(h>=9&&h<12)slots[0]++;
     else if(h>=12&&h<15)slots[1]++;
-    else if(h>=15&&h<18)slots[2]++;
+    else if(h>=15&&h<17)slots[2]++;
   });
   const total=slots.reduce((a,b)=>a+b,0)||1;
   const maxVal=Math.max(...slots,1);
@@ -474,15 +511,26 @@ function updatePeakStatsFromEntries(entries){
     if(tt)tt.textContent=n===0?'人員可待機':n<3?'正常人力即可':n<6?'建議備援人力':n<10?'需加派人員':'建議全員支援';
   });
 }
-window.resetAll=async function(){
-  if(!confirm('確定要重置所有號碼嗎？\n等候隊列、服務號碼、叫號紀錄與人潮統計畫面會歸零（歷史資料仍保留供 Excel 匯出）。'))return;
-  // 只清隊列、服務號碼、離開統計 — 不動 history（叫號紀錄由即時監聽維持不變）
-  await set(ref(db,'queue'),null);
-  await set(ref(db,'leaveSummary'),null);
-  await set(ref(db,'leaveReasons'),null);
-  await set(ref(db,'meta/displayResetAt'),Date.now()); // 畫面上的叫號紀錄與人潮統計歸零（Firebase 歷史仍保留供 Excel 匯出）
-  lastCalledTicket=null; lastCalledKey=null;
-  showToast('已重置號碼，歷史紀錄保留中');
+window.resetAll=function(){ document.getElementById('reset-overlay').classList.add('open'); };
+window.closeResetDialog=function(){ document.getElementById('reset-overlay').classList.remove('open'); };
+window.doReset=async function(keepHistory){
+  if(!keepHistory && !confirm('確定要「永久刪除」所有叫號歷史與中途離開統計嗎？\n刪除後 Excel 匯出將不再包含過去的資料，且無法復原。'))return;
+  closeResetDialog();
+  try{
+    await set(ref(db,'queue'),null);
+    await set(ref(db,'meta/displayResetAt'),Date.now()); // 畫面上的叫號紀錄與人潮統計歸零
+    if(!keepHistory){
+      await set(ref(db,'leaveSummary'),null);
+      await set(ref(db,'leaveReasons'),null);
+      await set(ref(db,'history'),null);
+      updateDateSelector(todayDateGlobal);
+    }
+    lastCalledTicket=null; lastCalledKey=null;
+    showToast(keepHistory?'已重置號碼，歷史紀錄保留中':'已重置號碼，歷史紀錄已刪除');
+  }catch(err){
+    console.error('Reset error:',err);
+    showToast('重置失敗，請再試一次');
+  }
 };
 // ── 觸發一對一評分：查出票號對應的裝置 ID，只通知那個裝置，導向外部評分網址 ──
 window.requestRating=async function(){
@@ -555,25 +603,46 @@ window.exportExcel=async function(){
     ws1['!cols']=[{wch:14},{wch:10},{wch:10},{wch:8},{wch:14}];
     XLSX.utils.book_append_sheet(wb, ws1, '叫號紀錄（全部）');
 
-    // ── 工作表2：中途離開統計 ──
+    // ── 工作表2：中途離開統計（依日期，資料來自 leaveReasons 明細） ──
     const leaveReasonNames=['等待時間太長','臨時有事需要離開','改天再來'];
-    const leaveSummary=data.leaveSummary||{};
     const leaveLog=data.leaveReasons||{};
-    const leaveRows=[['原因','次數','佔比']];
-    const totalLeave=leaveReasonNames.reduce((_,__,i)=>_+(leaveSummary[i]||0),0)||1;
+    const leaveEntries=Object.entries(leaveLog).map(([k,v])=>{
+      const ts=leaveTs(k);
+      return {ts, date:isNaN(ts)?'（日期不明）':dateOfTs(ts), idx:leaveIdxOf(v), time:v.time||'', ticket:v.ticket||'', reason:v.reason||''};
+    });
+    const leaveTotals=[0,0,0];
+    const leaveByDate={};
+    leaveEntries.forEach(l=>{
+      if(l.idx>=0&&l.idx<3){
+        leaveTotals[l.idx]++;
+        if(!leaveByDate[l.date]) leaveByDate[l.date]=[0,0,0];
+        leaveByDate[l.date][l.idx]++;
+      }
+    });
+    const leaveGrand=(leaveTotals[0]+leaveTotals[1]+leaveTotals[2]);
+    const leaveRows=[['原因','次數（全部日期）','佔比']];
     leaveReasonNames.forEach((reason,i)=>{
-      const n=leaveSummary[i]||0;
-      leaveRows.push([reason, n, Math.round(n/totalLeave*100)+'%']);
+      leaveRows.push([reason, leaveTotals[i], leaveGrand?Math.round(leaveTotals[i]/leaveGrand*100)+'%':'—']);
+    });
+    leaveRows.push(['合計', leaveGrand, leaveGrand?'100%':'—']);
+    leaveRows.push([]);
+    leaveRows.push(['── 每日統計 ──','','','','']);
+    leaveRows.push(['日期',leaveReasonNames[0],leaveReasonNames[1],leaveReasonNames[2],'當日合計']);
+    const leaveDates=Object.keys(leaveByDate).sort((a,b)=>new Date(a)-new Date(b));
+    if(!leaveDates.length) leaveRows.push(['（尚無離開紀錄）','','','','']);
+    leaveDates.forEach(d=>{
+      const r=leaveByDate[d];
+      leaveRows.push([d,r[0],r[1],r[2],r[0]+r[1]+r[2]]);
     });
     leaveRows.push([]);
-    leaveRows.push(['離開明細紀錄','','']);
-    leaveRows.push(['時間','號碼','原因']);
-    Object.values(leaveLog).sort((a,b)=>(b.time||'').localeCompare(a.time||'')).forEach(l=>{
-      leaveRows.push([l.time||'', l.ticket||'', l.reason||'']);
+    leaveRows.push(['── 離開明細紀錄 ──','','','','']);
+    leaveRows.push(['日期','時間','號碼','原因','']);
+    leaveEntries.sort((a,b)=>(b.ts||0)-(a.ts||0)).forEach(l=>{
+      leaveRows.push([l.date, l.time, l.ticket, l.reason,'']);
     });
-    if(!Object.keys(leaveLog).length) leaveRows.push(['（尚無離開紀錄）','','']);
+    if(!leaveEntries.length) leaveRows.push(['（尚無離開紀錄）','','','','']);
     const ws2=XLSX.utils.aoa_to_sheet(leaveRows);
-    ws2['!cols']=[{wch:20},{wch:8},{wch:10}];
+    ws2['!cols']=[{wch:20},{wch:18},{wch:18},{wch:16},{wch:10}];
     XLSX.utils.book_append_sheet(wb, ws2, '中途離開統計');
 
     // ── 工作表3：每日摘要 ──
@@ -584,7 +653,7 @@ window.exportExcel=async function(){
       sumRows.push([meta[cat].name, cd.counter||0, cd.served||0]);
     });
     sumRows.push([]);
-    sumRows.push(['中途離開總次數', leaveReasonNames.reduce((_,__,i)=>_+(leaveSummary[i]||0),0)]);
+    sumRows.push(['中途離開總次數（全部日期）', leaveGrand]);
     sumRows.push([]);
     sumRows.push(['叫號歷史日數', allDates.length]);
     const totalHistLog=allDates.reduce((s,d)=>s+Object.keys(historyData[d]||{}).length,0);
@@ -663,6 +732,44 @@ window.exportExcel=async function(){
       XLSX.utils.book_append_sheet(wb, wsChart, '月份統計_圖表資料');
     }
 
+
+    // ── 工作表：人潮時段統計（依全部叫號歷史，早/中/晚三個時段） ──
+    const slotNames=['早段 09:00–12:00','中段 12:00–15:00','晚段 15:00–17:00'];
+    const slotOf=t=>{const h=parseInt(String(t||'').split(':')[0],10);return h>=9&&h<12?0:h>=12&&h<15?1:h>=15&&h<17?2:-1;};
+    const tipOf=n=>n===0?'人員可待機':n<3?'正常人力即可':n<6?'建議備援人力':n<10?'需加派人員':'建議全員支援';
+    const slotTotal=[0,0,0]; let slotOutside=0;
+    const peakDayRows=[];
+    allDates.forEach(date=>{
+      const s=[0,0,0];
+      Object.values(historyData[date]||{}).forEach(e=>{
+        const i=slotOf(e.time);
+        if(i>=0){s[i]++;slotTotal[i]++;} else slotOutside++;
+      });
+      peakDayRows.push([date,s[0],s[1],s[2],s[0]+s[1]+s[2]]);
+    });
+    const grand=slotTotal[0]+slotTotal[1]+slotTotal[2];
+    const nDays=allDates.length||1;
+    const peakRows=[
+      ['人潮時段統計報表'],
+      ['匯出時間',now],
+      ['說明','依叫號歷史紀錄統計，時間為叫號時刻；09:00–17:00 以外的叫號不列入下表'],
+      [],
+      ['時段','時間範圍','叫號總數','佔比','日均叫號數','建議'],
+    ];
+    slotNames.forEach((name,i)=>{
+      const parts=name.split(' ');
+      peakRows.push([parts[0],parts[1],slotTotal[i],grand?Math.round(slotTotal[i]/grand*100)+'%':'—',(slotTotal[i]/nDays).toFixed(1),tipOf(slotTotal[i]/nDays)]);
+    });
+    peakRows.push(['合計','',grand,grand?'100%':'—',(grand/nDays).toFixed(1),'']);
+    if(slotOutside) peakRows.push(['營業時段外','',slotOutside,'','','（未列入上方統計）']);
+    peakRows.push([]);
+    peakRows.push(['── 每日時段明細 ──']);
+    peakRows.push(['日期','早段','中段','晚段','當日合計']);
+    if(!peakDayRows.length) peakRows.push(['（尚無歷史資料）','','','','']);
+    peakDayRows.forEach(r=>peakRows.push(r));
+    const wsPeak=XLSX.utils.aoa_to_sheet(peakRows);
+    wsPeak['!cols']=[{wch:14},{wch:14},{wch:10},{wch:10},{wch:12},{wch:16}];
+    XLSX.utils.book_append_sheet(wb, wsPeak, '人潮時段統計');
 
     // 下載
     const dateStr=today;
